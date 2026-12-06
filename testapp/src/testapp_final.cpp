@@ -1680,7 +1680,10 @@ static void DoConnect() {
                         if (!g_running || generation != g_bleGeneration) return;
 
                         if (g_dsuServer.IsRunning()) {
-                            g_dsuServer.UpdateController(0, GenerateProControllerReport(buf, MotionProfile::SwitchEmu));
+                            // Cemu DSU expects yaw and roll in the opposite order for Bluetooth Pro 2 reports.
+                            auto motionReport = GenerateProControllerReport(buf, MotionProfile::SwitchEmu);
+                            std::swap(motionReport.Report.wGyroY, motionReport.Report.wGyroZ);
+                            g_dsuServer.UpdateController(0, motionReport);
                             g_lastMotionTick = GetTickCount64();
                         }
                         const bool emuOn = g_emulationOn.load();
