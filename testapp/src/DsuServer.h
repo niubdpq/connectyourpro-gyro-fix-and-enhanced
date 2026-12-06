@@ -22,7 +22,7 @@ public:
 
     void SetControllerConnected(uint8_t slot, bool connected = true);
     void UpdateController(uint8_t slot, const DS4_REPORT_EX& report, bool connected = true,
-                          const DsuMotionSample* usbMotion = nullptr);
+                          const DsuMotionSample* usbMotion = nullptr, float gyroGain = 1.f);
 
     struct ControllerState {
         DS4_REPORT_EX report{};

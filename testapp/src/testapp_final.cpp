@@ -93,6 +93,7 @@ static EmulationTarget g_target     = EmulationTarget::Xbox360;
 static bool            g_dsuEnabled = false;
 static std::atomic<bool> g_dsuInvertY{false};
 static std::atomic<bool> g_dsuInvertZ{true};
+static std::atomic<int> g_dsuSensitivity{100};
 
 static PVIGEM_CLIENT g_vigem = nullptr;
 static PVIGEM_TARGET g_pad   = nullptr;
@@ -352,6 +353,7 @@ static void SaveSettings() {
     f << "dsu="    << (g_dsuEnabled ? 1 : 0) << "\n";
     f << "dsuInvertY=" << (g_dsuInvertY.load() ? 1 : 0) << "\n";
     f << "dsuInvertZ=" << (g_dsuInvertZ.load() ? 1 : 0) << "\n";
+    f << "dsuSensitivity=" << g_dsuSensitivity.load() << "\n";
     f << "rumble=" << (g_rumbleEnabled ? 1 : 0) << "\n";
     f << "remap=";
     for (int i = 0; i < LB_COUNT; i++) f << g_remap[i] << (i + 1 < LB_COUNT ? "," : "\n");
@@ -380,6 +382,7 @@ static void LoadSettings() {
             else if (k == "dsu")    g_dsuEnabled = (v == "1");
             else if (k == "dsuInvertY") g_dsuInvertY.store(v == "1");
             else if (k == "dsuInvertZ") g_dsuInvertZ.store(v == "1");
+            else if (k == "dsuSensitivity") g_dsuSensitivity.store(std::clamp(std::stoi(v), 1, 200));
             else if (k == "rumble") g_rumbleEnabled = (v == "1");
             else if (k == "captureShortcut" || k == "chatShortcut") {
                 const int id = std::stoi(v);
@@ -1473,7 +1476,7 @@ static void ReadLoop(HANDLE hDev, PVIGEM_CLIENT vigem) {
         if (bytesRead < 12) continue;
         if (!isProCon1 && reportId == 0x09 && g_dsuServer.IsRunning()) {
             if (auto sample = usbMotion.Decode(report)) {
-                g_dsuServer.UpdateController(0, GenerateSwitch2ProReport(report), true, &*sample);
+                g_dsuServer.UpdateController(0, GenerateSwitch2ProReport(report), true, &*sample, g_dsuSensitivity.load() / 50.f);
                 g_lastMotionTick = GetTickCount64();
             }
         } else {
@@ -1693,7 +1696,7 @@ static void DoConnect() {
                             const auto invert = [](SHORT v) { return static_cast<SHORT>(v == -32768 ? 32767 : -v); };
                             if (g_dsuInvertY.load()) motionReport.Report.wGyroY = invert(motionReport.Report.wGyroY);
                             if (g_dsuInvertZ.load()) motionReport.Report.wGyroZ = invert(motionReport.Report.wGyroZ);
-                            g_dsuServer.UpdateController(0, motionReport);
+                            g_dsuServer.UpdateController(0, motionReport, true, nullptr, g_dsuSensitivity.load() / 50.f);
                             g_lastMotionTick = GetTickCount64();
                         }
                         const bool emuOn = g_emulationOn.load();
@@ -2933,6 +2936,11 @@ static void DrawEffects() {
             else ImGui::TextDisabled("Waiting for motion...");
         }
         if (supportsMotion) {
+            int sensitivity = g_dsuSensitivity.load();
+            if (ImGui::SliderInt("Gyro sensitivity", &sensitivity, 1, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                g_dsuSensitivity.store(std::clamp(sensitivity, 1, 200));
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) SaveSettings();
             ImGui::TextDisabled("Bluetooth gyro direction");
             bool invertY = g_dsuInvertY.load();
             bool invertZ = g_dsuInvertZ.load();
