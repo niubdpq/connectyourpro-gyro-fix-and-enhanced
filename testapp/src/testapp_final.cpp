@@ -1683,6 +1683,8 @@ static void DoConnect() {
                             // Cemu DSU expects yaw and roll in the opposite order for Bluetooth Pro 2 reports.
                             auto motionReport = GenerateProControllerReport(buf, MotionProfile::SwitchEmu);
                             std::swap(motionReport.Report.wGyroY, motionReport.Report.wGyroZ);
+                            // Correct horizontal aiming direction after the axis swap.
+                            motionReport.Report.wGyroY = static_cast<SHORT>(motionReport.Report.wGyroY == -32768 ? 32767 : -motionReport.Report.wGyroY);
                             g_dsuServer.UpdateController(0, motionReport);
                             g_lastMotionTick = GetTickCount64();
                         }
