@@ -91,6 +91,8 @@ static ControllerModel g_model      = ControllerModel::ProCon2;
 static ConnectionMode  g_connMode   = ConnectionMode::Usb;
 static EmulationTarget g_target     = EmulationTarget::Xbox360;
 static bool            g_dsuEnabled = false;
+static std::atomic<bool> g_dsuInvertY{false};
+static std::atomic<bool> g_dsuInvertZ{true};
 
 static PVIGEM_CLIENT g_vigem = nullptr;
 static PVIGEM_TARGET g_pad   = nullptr;
@@ -348,6 +350,8 @@ static void SaveSettings() {
     f << "conn="   << (int)g_connMode << "\n";
     f << "target=" << (int)g_target   << "\n";
     f << "dsu="    << (g_dsuEnabled ? 1 : 0) << "\n";
+    f << "dsuInvertY=" << (g_dsuInvertY.load() ? 1 : 0) << "\n";
+    f << "dsuInvertZ=" << (g_dsuInvertZ.load() ? 1 : 0) << "\n";
     f << "rumble=" << (g_rumbleEnabled ? 1 : 0) << "\n";
     f << "remap=";
     for (int i = 0; i < LB_COUNT; i++) f << g_remap[i] << (i + 1 < LB_COUNT ? "," : "\n");
@@ -374,6 +378,8 @@ static void LoadSettings() {
             else if (k == "conn")   g_connMode   = (ConnectionMode)std::clamp(std::stoi(v), 0, 1);
             else if (k == "target") g_target     = (EmulationTarget)std::clamp(std::stoi(v), 0, 1);
             else if (k == "dsu")    g_dsuEnabled = (v == "1");
+            else if (k == "dsuInvertY") g_dsuInvertY.store(v == "1");
+            else if (k == "dsuInvertZ") g_dsuInvertZ.store(v == "1");
             else if (k == "rumble") g_rumbleEnabled = (v == "1");
             else if (k == "captureShortcut" || k == "chatShortcut") {
                 const int id = std::stoi(v);
@@ -1683,8 +1689,10 @@ static void DoConnect() {
                             // Cemu DSU expects yaw and roll in the opposite order for Bluetooth Pro 2 reports.
                             auto motionReport = GenerateProControllerReport(buf, MotionProfile::SwitchEmu);
                             std::swap(motionReport.Report.wGyroY, motionReport.Report.wGyroZ);
-                            // Correct horizontal aiming direction after the axis swap.
-                            motionReport.Report.wGyroY = static_cast<SHORT>(motionReport.Report.wGyroY == -32768 ? 32767 : -motionReport.Report.wGyroY);
+                            // Independently adjust the two swapped DSU channels for Bluetooth.
+                            const auto invert = [](SHORT v) { return static_cast<SHORT>(v == -32768 ? 32767 : -v); };
+                            if (g_dsuInvertY.load()) motionReport.Report.wGyroY = invert(motionReport.Report.wGyroY);
+                            if (g_dsuInvertZ.load()) motionReport.Report.wGyroZ = invert(motionReport.Report.wGyroZ);
                             g_dsuServer.UpdateController(0, motionReport);
                             g_lastMotionTick = GetTickCount64();
                         }
@@ -2923,6 +2931,13 @@ static void DrawEffects() {
             auto tick = g_lastMotionTick.load();
             if (tick) ImGui::Text("Last sample: %llu ms ago", GetTickCount64() - tick);
             else ImGui::TextDisabled("Waiting for motion...");
+        }
+        if (supportsMotion) {
+            ImGui::TextDisabled("Bluetooth gyro direction");
+            bool invertY = g_dsuInvertY.load();
+            bool invertZ = g_dsuInvertZ.load();
+            if (ImGui::Checkbox("Invert DSU Y", &invertY)) { g_dsuInvertY.store(invertY); SaveSettings(); }
+            if (ImGui::Checkbox("Invert DSU Z", &invertZ)) { g_dsuInvertZ.store(invertZ); SaveSettings(); }
         }
         ImGui::Spacing();
         ui::Section("Vibration");
