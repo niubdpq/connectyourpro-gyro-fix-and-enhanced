@@ -3,6 +3,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: windows-2022
@@ -11,9 +13,44 @@ jobs:
       - name: Build x64 release and run regression tests
         shell: cmd
         run: build_release.bat
+      - name: Name Windows executable
+        shell: pwsh
+        run: Copy-Item build/testapp.exe build/connectyourpro2.exe
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
-          name: connectyourpro-gyro-fixed
-          path: build/testapp.exe
+          name: connectyourpro2
+          path: build/connectyourpro2.exe
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: windows-release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: connectyourpro2
+      - name: Publish standalone executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" != "$BUILD_SHA" ]; then
+            echo "Skipping superseded build"
+            exit 0
+          fi
+          tag="build-${BUILD_SHA:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" connectyourpro2.exe --clobber
+            gh release edit "$tag" --latest
+          else
+            gh release create "$tag" connectyourpro2.exe --target "$BUILD_SHA" --title "connectyourpro2 - Windows x64" --notes "Standalone Windows executable with corrected Bluetooth gyro axes, live inversion and adjustable 1–200% sensitivity. ViGEmBus is required for virtual controller output." --latest
+          fi
